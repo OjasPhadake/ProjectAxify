@@ -64,4 +64,4 @@ def compress_colour_image(path, bucket_count, delta, skip):
 
 if __name__ == "__main__":
     source_path = Path(__file__).parent.parent / "images/colour.png"
-    compress_colour_image(source_path, 16, 1.5, 3)
+    compress_colour_image(source_path, 16, 1.22, 3)

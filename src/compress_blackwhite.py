@@ -50,4 +50,4 @@ def compress_blackwhite_image(path, delta, skip):
 
 if __name__ == "__main__":
     source_path = Path(__file__).parent.parent / "images/blackwhite.png"
-    compress_blackwhite_image(source_path, 2, 6)
+    compress_blackwhite_image(source_path, 1.41, 6)

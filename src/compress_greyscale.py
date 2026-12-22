@@ -108,4 +108,4 @@ def compress_greyscale_image(path, bucket_count, delta, skip):
 
 if __name__ == "__main__":
     source_path = Path(__file__).parent.parent / "images/grey.png"
-    compress_greyscale_image(source_path, 16, 2, 3)
+    compress_greyscale_image(source_path, 16, 1.41, 3)

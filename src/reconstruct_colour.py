@@ -20,22 +20,8 @@ def reconstruct_colour(all_axes_data, extent, path, blur_path):
         n, m, x_list, y_list, D2_list, colour = all_axes_data[i]
         count = len(D2_list)
         for point in range(count):
-            d = ceil(sqrt(D2_list[point]))
-            x0 = x_list[point]
-            y0 = y_list[point]
-            for x in range(max(0, x0 - d), min(n, x0 + d)):
-                l = 0
-                r = 0
-                if d ** 2 >= (x - x0) ** 2:
-                    l = ceil(sqrt(d ** 2 - (x - x0) ** 2))
-                    r = floor(sqrt(d ** 2 - (x - x0) ** 2))
-                for y in range(max(0, y0 - d, y0 - l), min(m, y0 + d, y0 + r)):
-                    if (x - x0) ** 2 + (y - y0) ** 2 > d ** 2:
-                        continue
-                    try:
-                        pixels[x][y] = colour[point]
-                    except IndexError:
-                        pass
+            # Fill the disk around the skeleton point
+            fill_disk(pixels, x_list[point], y_list[point], D2_list[point], colour[point])
         blurred_pixels = smooth(pixels, extent)
         for x in range(n):
             for y in range(m):

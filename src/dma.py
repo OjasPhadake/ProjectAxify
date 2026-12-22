@@ -3,6 +3,11 @@ from pathlib import Path
 from PIL import Image
 from utility import *
 
+# Smallest step in pixels along a segment, so that distances just under delta do not take forever
+MIN_STEP = 0.001
+# Furthest a point can move when rounded to a pixel
+ROUNDING = sqrt(2) / 2
+
 
 # Function to compute distance and projection transforms of binary image pixels
 def integer_transforms(pixels, visualise_as_image=False):
@@ -36,8 +41,8 @@ def integer_transforms(pixels, visualise_as_image=False):
 
         # For each y coordinate in reverse order after y = m - 1
         for y in range(m - 2, -1, -1):
-            # Correct the 1D transform
-            if g[x][y + 1] < g[x][y]:
+            # Correct the 1D transform. On ties keep the first projection in lexical order, as the paper defines
+            if g[x][y + 1] + 1 < g[x][y]:
                 g[x][y] = g[x][y + 1] + 1
                 if g[x][y] > INF:
                     g[x][y] = INF
@@ -50,26 +55,26 @@ def integer_transforms(pixels, visualise_as_image=False):
     # For each y coordinate
     for y in range(m):
         # Apply the Hirata-Hessellink Algorithm to get square distance and projection transforms for each point
-        s = [INF for i in range(n + 1)]
-        t = [INF for i in range(n + 1)]
+        # s holds the rows whose parabolas form the lower envelope, t the row from which each one is lowest
+        s = [0 for i in range(n)]
+        t = [0 for i in range(n)]
         q = 0
-        s[q] = 0
-        t[q] = 0
         for x in range(1, n):
-            while s[q] > 0 and (t[q] - s[q]) ** 2 + g[s[q] - 1][y] ** 2 > (t[q] - (x + 1)) ** 2 + g[x][y] ** 2:
+            while q >= 0 and (t[q] - s[q]) ** 2 + g[s[q]][y] ** 2 > (t[q] - x) ** 2 + g[x][y] ** 2:
                 q -= 1
-            sep = ((x + 1) ** 2 - s[q] ** 2 + g[x][y] ** 2 - g[s[q] - 1][y] ** 2) // (2 * ((x + 1) - s[q]))
             if q < 0:
                 q = 0
-                s[q] = x + 1
-            elif 1 + sep <= n:
-                q += 1
-                s[q] = x + 1
-                t[q] = 1 + sep
+                s[q] = x
+            else:
+                sep = (x ** 2 - s[q] ** 2 + g[x][y] ** 2 - g[s[q]][y] ** 2) // (2 * (x - s[q]))
+                if 1 + sep < n:
+                    q += 1
+                    s[q] = x
+                    t[q] = 1 + sep
         for x in range(n - 1, -1, -1):
-            D2[x][y] = ((x + 1) - s[q]) ** 2 + g[s[q] - 1][y] ** 2
-            P[x][y] = P1d[s[q] - 1][y]
-            if (x + 1) == t[q]:
+            D2[x][y] = (x - s[q]) ** 2 + g[s[q]][y] ** 2
+            P[x][y] = P1d[s[q]][y]
+            if x == t[q]:
                 q -= 1
 
     if visualise_as_image:
@@ -99,28 +104,16 @@ def visualise(transform, path):
     im.save(path)
 
 
-# Function to get the (approximate) real valued distance squared transform
-def real_transform(z, D2, fast=False):
+# Function to get the distance (not squared) to the background at a real valued point z
+def real_transform(z, D2, P, fast=False):
     # If FDMA used instead of just DMA
     if fast:
-        # Approximate the real point to an integer point
-        z = (round(z[0]), round(z[1]))
-        # If in bounds return the D2 value, otherwise return infinity
-        try:
-            return D2[z[0]][z[1]]
-        except IndexError:
-            return INF
-    # If DMA is used, not FDMA
-    # Calculate minimum D2 value of all 4 integer neighbour points of z
-    d2 = INF
-    N = ((floor(z[0]), floor(z[1])), (floor(z[0]), ceil(z[1])), (ceil(z[0]), floor(z[1])), (ceil(z[0]), ceil(z[1])))
-    for p in N:
-        try:
-            d2 = min(d2, D2[p[0]][p[1]])
-        except IndexError:
-            pass
-    # Return minimum D2 value
-    return d2
+        # Approximate the real point to an integer point, always rounding halves up
+        # (round() goes to the nearest even number, which would make the result depend on the position)
+        return sqrt(D2[floor(z[0] + 0.5)][floor(z[1] + 0.5)])
+    # If DMA is used, not FDMA (Algorithm 2 of the paper)
+    # Take the minimum distance from z to the projections of its (up to 4) integer neighbour points
+    return min(dist(z, P[x][y]) for x in {floor(z[0]), ceil(z[0])} for y in {floor(z[1]), ceil(z[1])})
 
 
 # Function to return distance between two points
@@ -128,52 +121,33 @@ def dist(u, v):
     return sqrt((u[0] - v[0]) ** 2 + (u[1] - v[1]) ** 2)
 
 
-# Function to test a particular line segment for having a delta value higher than the threshold
-def test_segment(p1, p2, delta, D2, fast=False):
+# Function to test if a disk of radius delta, centred on the line segment, fits in the shape
+# (Algorithm 3 of the paper, or Algorithm 5 if fast)
+def test_segment(p1, p2, delta, D2, P, fast=False):
     # Calculate distance l
     l = dist(p1, p2)
     # If l is less than double the threshold, delta can never be more than threshold
     if l < 2 * delta:
         return False
-    # Start searching from midpoint in both directions
-    a_plus = 0.5
-    a_minus = 0.5
-    z_minus = (a_minus * p1[0] + (1 - a_minus) * p2[0], a_minus * p1[1] + (1 - a_minus) * p2[1])
-    z_plus = (a_plus * p1[0] + (1 - a_plus) * p2[0], a_plus * p1[1] + (1 - a_plus) * p2[1])
-    d_minus = real_transform(z_minus, D2)
-    d_plus = real_transform(z_plus, D2)
-    # If a d value crosses threshold then so does delta
-    if d_minus > delta or d_plus > delta:
-        return True
-    # Update the search points on the line segment
-    a_minus = a_minus - (delta - d_minus) / l
-    a_plus = a_plus + (delta - d_plus) / l
-    # Repeat until points become too close to the endpoints (in that case, delta cannot be higher than threshold)
-    while dist(z_minus, p1) >= delta or dist(z_plus, p2) >= delta:
-        # To handle edge cases
-        if a_minus < 0 and a_plus > 1:
-            break
-        if a_minus >= 0:
-            z_minus = (a_minus * p1[0] + (1 - a_minus) * p2[0], a_minus * p1[1] + (1 - a_minus) * p2[1])
-            d_minus = real_transform(z_minus, D2, fast)
-            # If a d value crosses threshold then so does delta
-            if d_minus >= delta:
+    # Search from the midpoint towards each endpoint
+    for sign in (-1, 1):
+        a = 0.5
+        # Points closer than delta to an endpoint cannot have a high enough distance to the background
+        while min(a, 1 - a) * l >= delta - ROUNDING * fast:
+            z = (a * p1[0] + (1 - a) * p2[0], a * p1[1] + (1 - a) * p2[1])
+            d = real_transform(z, D2, P, fast)
+            # The paper's definition is d >= delta. Its pseudocode has d > delta, which never ends if d = delta
+            if d >= delta:
                 return True
-            # Update the search points on the line segment
-            a_minus = a_minus - (delta - d_minus) / l
-        if a_plus <= 1:
-            z_plus = (a_plus * p1[0] + (1 - a_plus) * p2[0], a_plus * p1[1] + (1 - a_plus) * p2[1])
-            d_plus = real_transform(z_plus, D2, fast)
-            # If a d value crosses threshold then so does delta
-            if d_plus >= delta:
-                return True
-            # Update the search points on the line segment
-            a_plus = a_plus + (delta - d_plus) / l
+            # No point closer than delta - d can cross the threshold, so skip those
+            a += sign * max(delta - d, MIN_STEP) / l
     # If delta never crossed threshold, it will not
     return False
 
 
-# Function to compute the Delta Medial Axis of a binary image
+# Function to compute the Delta Medial Axis of a binary image (Algorithm 4), from
+# "The Delta Medial Axis: A fast and robust algorithm for filtered skeleton extraction", Marie et al. 2016
+# delta is the radius in pixels of the smallest boundary feature to keep. fast selects the FDMA approximation
 def compute_dma(pixels, delta, fast=False, D2=None, P=None):
     # Get the shape of matrix
     n = len(pixels)
@@ -184,8 +158,8 @@ def compute_dma(pixels, delta, fast=False, D2=None, P=None):
     # Initialise the DMA to be empty
     dma = [[False for j in range(m)] for i in range(n)]
     # For every pixel
-    for x in range(1, n):
-        for y in range(1, m):
+    for x in range(n):
+        for y in range(m):
             u = (x, y)
             # Ignore if point is white
             if pixels[u[0]][u[1]] == WHITE:
@@ -193,14 +167,17 @@ def compute_dma(pixels, delta, fast=False, D2=None, P=None):
             # Check the two backward neighbour points to generate the line segments
             # (forward neighbours will be checked by next points)
             for v in ((x - 1, y), (x, y - 1)):
-                # Ignore if neighbour is white
-                if pixels[v[0]][v[1]] == WHITE:
+                # Ignore if neighbour is outside the image or white
+                if v[0] < 0 or v[1] < 0 or pixels[v[0]][v[1]] == WHITE:
                     continue
                 # Fetch the projection transforms of u and v
                 p1 = P[u[0]][u[1]]
                 p2 = P[v[0]][v[1]]
+                # Most neighbours share their projection, so there is no segment to test
+                if p1 == p2:
+                    continue
                 # Test the segment to see if its delta is significant (more than threshold)
-                if test_segment(p1, p2, delta, D2, fast):
+                if test_segment(p1, p2, delta, D2, P, fast):
                     mid = ((u[0] + v[0]) / 2, (u[1] + v[1]) / 2)
                     # Additional checks to get a thinner skeleton
                     if dist(mid, p1) >= dist(mid, p2):
@@ -209,6 +186,42 @@ def compute_dma(pixels, delta, fast=False, D2=None, P=None):
                         dma[v[0]][v[1]] = True
     # Return the computed DMA
     return dma
+
+
+# Function to compute the DMA for many deltas at once. Returns for each pixel how many of the deltas (sorted,
+# smallest first) keep it, so the DMA of deltas[i] is where the result is more than i
+def compute_dma_levels(pixels, deltas, fast=False, D2=None, P=None):
+    n = len(pixels)
+    m = len(pixels[0])
+    if D2 is None or P is None:
+        D2, P = integer_transforms(pixels)
+    levels = [[0 for j in range(m)] for i in range(n)]
+    for x in range(n):
+        for y in range(m):
+            if pixels[x][y] == WHITE:
+                continue
+            for v in ((x - 1, y), (x, y - 1)):
+                if v[0] < 0 or v[1] < 0 or pixels[v[0]][v[1]] == WHITE:
+                    continue
+                p1 = P[x][y]
+                p2 = P[v[0]][v[1]]
+                if p1 == p2:
+                    continue
+                # A segment that passes for one delta passes for all smaller ones, so use binary search
+                low, high = 0, len(deltas)
+                while low < high:
+                    middle = (low + high) // 2
+                    if test_segment(p1, p2, deltas[middle], D2, P, fast):
+                        low = middle + 1
+                    else:
+                        high = middle
+                if low:
+                    mid = ((x + v[0]) / 2, (y + v[1]) / 2)
+                    if dist(mid, p1) >= dist(mid, p2):
+                        levels[x][y] = max(levels[x][y], low)
+                    if dist(mid, p1) <= dist(mid, p2):
+                        levels[v[0]][v[1]] = max(levels[v[0]][v[1]], low)
+    return levels
 
 
 # Function to format the DMA data
@@ -245,14 +258,14 @@ def format_dma(dma, D2, skip=3):
                 # Check all neighbours
                 for xx, yy in ((x + 1, y), (x, y + 1), (x - 1, y), (x, y - 1),
                                (x + 1, y + 1), (x - 1, y - 1), (x - 1, y + 1), (x + 1, y - 1)):
-                    try:
-                        if visited[xx][yy] or not dma[xx][yy]:
-                            continue
-                        visited[xx][yy] = True
-                        # Increase cycle_index by 1 for neighbour points
-                        stack.append((xx, yy, (cycle_index + 1) % skip))
-                    except IndexError:
-                        pass
+                    # Ignore neighbours outside the image (negative indices would wrap around)
+                    if not (0 <= xx < n and 0 <= yy < m):
+                        continue
+                    if visited[xx][yy] or not dma[xx][yy]:
+                        continue
+                    visited[xx][yy] = True
+                    # Increase cycle_index by 1 for neighbour points
+                    stack.append((xx, yy, (cycle_index + 1) % skip))
     return x_list, y_list, D2_list
 
 

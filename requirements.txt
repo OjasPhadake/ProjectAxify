@@ -1,0 +1,12 @@
+Flask
+Flask-Mail
+Pillow
+numpy
+opencv-python
+scikit-image
+requests
+torch
+torchvision
+scikit-learn
+scipy
+matplotlib

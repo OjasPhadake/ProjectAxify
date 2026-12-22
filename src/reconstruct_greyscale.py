@@ -43,24 +43,8 @@ def reconstruct_greyscale(n, m, x_list, y_list, D2_list, colour, extent, path, b
     # Initialise all pixels to False (white)
     pixels = [[0 for j in range(m)] for i in range(n)]
     for point in range(count):
-        # Extract coordinates and distance squared transform at that point
-        d = ceil(sqrt(D2_list[point]))
-        x0 = x_list[point]
-        y0 = y_list[point]
-        # Colour in the circle around (x0, y0) to True (black)
-        for x in range(max(0, x0 - d), min(n, x0 + d)):
-            l = 0
-            r = 0
-            if d >= abs(x - x0):
-                l = ceil(sqrt(d ** 2 - (x - x0) ** 2))
-                r = floor(sqrt(d ** 2 - (x - x0) ** 2))
-            for y in range(max(0, y0 - d, y0 - l), min(m, y0 + d, y0 + r)):
-                if (x - x0) ** 2 + (y - y0) ** 2 > d ** 2:
-                    continue
-                try:
-                    pixels[x][y] = colour[point]
-                except IndexError:
-                    pass
+        # Fill the disk around the skeleton point
+        fill_disk(pixels, x_list[point], y_list[point], D2_list[point], colour[point])
 
     # Flatten and save the pixels in an image
     save_image(pixels, 'L', path)
